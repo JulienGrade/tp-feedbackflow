@@ -7,6 +7,7 @@ const {
     deleteFeedback,
     addTag,
     removeTag,
+    deleteComment,
     addComment,
     voteUp,
     voteDown,
@@ -26,6 +27,8 @@ router.post("/feedbacks/:id/tags", addTag);
 router.delete("/feedbacks/:id/tags/:tag", removeTag);
 
 router.post("/feedbacks/:id/comments", addComment);
+router.delete("/feedbacks/:id/comments/:commentId", deleteComment);
+
 router.post("/feedbacks/:id/votes/up", voteUp);
 router.post("/feedbacks/:id/votes/down", voteDown);
 router.patch("/feedbacks/:id/status", changeStatus);

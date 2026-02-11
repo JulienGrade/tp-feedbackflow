@@ -546,6 +546,69 @@ async function changeStatus(req, res, next) {
         next(err);
     }
 }
+async function deleteComment(req, res, next) {
+    try {
+        const db = getDb();
+        const collection = db.collection("feedbacks");
+
+        const { id, commentId } = req.params;
+
+        const found = await resolveExistingDoc(collection, id);
+        if (!found) {
+            return res.status(404).json({ error: "not_found", message: "Feedback not found." });
+        }
+
+        // Load minimal doc to validate permissions on the embedded comment
+        const doc = await collection.findOne(
+            { _id: found._id },
+            { projection: { _id: 1, userId: 1, comments: 1 } }
+        );
+
+        if (!doc) {
+            return res.status(404).json({ error: "not_found", message: "Feedback not found." });
+        }
+
+        const comments = Array.isArray(doc.comments) ? doc.comments : [];
+        const target = comments.find((c) => c && c._id === commentId);
+
+        if (!target) {
+            return res.status(404).json({ error: "not_found", message: "Comment not found." });
+        }
+
+        const isAdmin = req.actor && req.actor.role === "admin";
+        const isCommentOwner = req.actor && req.actor.userId && target.userId === req.actor.userId;
+
+        if (!isAdmin && !isCommentOwner) {
+            return res.status(403).json({
+                error: "forbidden",
+                message: "Not allowed to delete this comment."
+            });
+        }
+
+        const historyEvent = {
+            at: now(),
+            action: "comment_removed",
+            actorId: req.actor.userId,
+            role: req.actor.role,
+            details: { commentId }
+        };
+
+        const result = await collection.findOneAndUpdate(
+            { _id: found._id },
+            {
+                $pull: { comments: { _id: commentId } },
+                $push: { history: historyEvent },
+                $set: { updatedAt: now() }
+            },
+            { returnDocument: "after" }
+        );
+
+        res.json({ item: result.value });
+    } catch (err) {
+        next(err);
+    }
+}
+
 
 module.exports = {
     listFeedbacks,
@@ -558,5 +621,6 @@ module.exports = {
     addComment,
     voteUp,
     voteDown,
-    changeStatus
+    changeStatus,
+    deleteComment
 };
