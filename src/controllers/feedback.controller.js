@@ -26,26 +26,8 @@ function requireAdmin(req, res) {
     return true;
 }
 
-// Find the document id with correct type (ObjectId or string) then reuse exact _id in updates
-async function resolveExistingId(collection, id) {
-    const sid = String(id || "");
-
-    if (ObjectId.isValid(sid)) {
-        const asObjectId = await collection.findOne(
-            { _id: new ObjectId(sid) },
-            { projection: { _id: 1, status: 1 } }
-        );
-        if (asObjectId) return asObjectId;
-    }
-
-    const asString = await collection.findOne({ _id: sid }, { projection: { _id: 1, status: 1 } });
-    if (asString) return asString;
-
-    return null;
-}
-
 function pickObject(value) {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
     return value;
 }
 
@@ -55,6 +37,39 @@ function sanitizeTags(tags) {
         .map((t) => String(t || "").trim().toLowerCase())
         .filter((t) => t.length >= 1 && t.length <= 24);
     return Array.from(new Set(cleaned)).slice(0, 10);
+}
+
+function sanitizeTag(tag) {
+    const t = String(tag || "").trim().toLowerCase();
+    if (!t || t.length > 24) return null;
+    return t;
+}
+
+// Find the document id with correct type (ObjectId or string) then reuse exact _id in updates
+async function resolveExistingDoc(collection, id) {
+    const sid = String(id || "");
+
+    if (ObjectId.isValid(sid)) {
+        const asObjectId = await collection.findOne(
+            { _id: new ObjectId(sid) },
+            { projection: { _id: 1, status: 1, userId: 1 } }
+        );
+        if (asObjectId) return asObjectId;
+    }
+
+    const asString = await collection.findOne(
+        { _id: sid },
+        { projection: { _id: 1, status: 1, userId: 1 } }
+    );
+    if (asString) return asString;
+
+    return null;
+}
+
+function canEditFeedback(actor, doc) {
+    if (!actor) return false;
+    if (actor.role === "admin") return true;
+    return actor.userId && doc.userId && actor.userId === doc.userId;
 }
 
 async function listFeedbacks(req, res, next) {
@@ -120,7 +135,7 @@ async function getFeedbackById(req, res, next) {
         const db = getDb();
         const collection = db.collection("feedbacks");
 
-        const found = await resolveExistingId(collection, req.params.id);
+        const found = await resolveExistingDoc(collection, req.params.id);
         if (!found) {
             return res.status(404).json({ error: "not_found", message: "Feedback not found." });
         }
@@ -142,9 +157,8 @@ async function createFeedback(req, res, next) {
         const type = req.body && req.body.type ? String(req.body.type) : "";
         const tags = req.body ? req.body.tags : [];
 
-        // Optional heterogeneous data
-        const metadata = pickObject(req.body ? req.body.metadata : {});
-        const customFields = pickObject(req.body ? req.body.customFields : {});
+        const metadata = pickObject(req.body ? req.body.metadata : {}) || {};
+        const customFields = pickObject(req.body ? req.body.customFields : {}) || {};
 
         if (title.length < 3 || title.length > 120) {
             return res.status(400).json({ error: "invalid_body", message: "Title must be 3-120 chars." });
@@ -154,7 +168,6 @@ async function createFeedback(req, res, next) {
             return res.status(400).json({ error: "invalid_body", message: "Invalid type value." });
         }
 
-        // Description is optional but if provided keep it sane
         if (description && description.length > 2000) {
             return res
                 .status(400)
@@ -162,7 +175,6 @@ async function createFeedback(req, res, next) {
         }
 
         const doc = {
-            // Let Mongo create _id (ObjectId) — this is the preferred default
             userId: req.actor.userId,
             type,
             status: "open",
@@ -187,10 +199,196 @@ async function createFeedback(req, res, next) {
         };
 
         const result = await collection.insertOne(doc);
-
         const item = await collection.findOne({ _id: result.insertedId });
 
         res.status(201).json({ item });
+    } catch (err) {
+        next(err);
+    }
+}
+
+async function patchFeedback(req, res, next) {
+    try {
+        const db = getDb();
+        const collection = db.collection("feedbacks");
+
+        const found = await resolveExistingDoc(collection, req.params.id);
+        if (!found) {
+            return res.status(404).json({ error: "not_found", message: "Feedback not found." });
+        }
+
+        if (!canEditFeedback(req.actor, found)) {
+            return res.status(403).json({ error: "forbidden", message: "Not allowed to edit this feedback." });
+        }
+
+        const set = {};
+        const details = {};
+
+        if (req.body && typeof req.body.title === "string") {
+            const title = req.body.title.trim();
+            if (title.length < 3 || title.length > 120) {
+                return res.status(400).json({ error: "invalid_body", message: "Title must be 3-120 chars." });
+            }
+            set.title = title;
+            details.title = true;
+        }
+
+        if (req.body && typeof req.body.description === "string") {
+            const description = req.body.description.trim();
+            if (description.length > 2000) {
+                return res
+                    .status(400)
+                    .json({ error: "invalid_body", message: "Description must be <= 2000 chars." });
+            }
+            set.description = description;
+            details.description = true;
+        }
+
+        if (req.body && typeof req.body.type === "string") {
+            const type = String(req.body.type);
+            if (!ALLOWED_TYPES.has(type)) {
+                return res.status(400).json({ error: "invalid_body", message: "Invalid type value." });
+            }
+            set.type = type;
+            details.type = true;
+        }
+
+        if (req.body && Array.isArray(req.body.tags)) {
+            set.tags = sanitizeTags(req.body.tags);
+            details.tags = true;
+        }
+
+        const metadata = pickObject(req.body ? req.body.metadata : null);
+        if (metadata) {
+            set.metadata = metadata;
+            details.metadata = true;
+        }
+
+        const customFields = pickObject(req.body ? req.body.customFields : null);
+        if (customFields) {
+            set.customFields = customFields;
+            details.customFields = true;
+        }
+
+        if (Object.keys(set).length === 0) {
+            return res.status(400).json({
+                error: "invalid_body",
+                message: "No updatable fields provided."
+            });
+        }
+
+        const historyEvent = {
+            at: now(),
+            action: "updated",
+            actorId: req.actor.userId,
+            role: req.actor.role,
+            details
+        };
+
+        const result = await collection.findOneAndUpdate(
+            { _id: found._id },
+            { $set: { ...set, updatedAt: now() }, $push: { history: historyEvent } },
+            { returnDocument: "after" }
+        );
+
+        res.json({ item: result.value });
+    } catch (err) {
+        next(err);
+    }
+}
+
+async function deleteFeedback(req, res, next) {
+    try {
+        if (!requireAdmin(req, res)) return;
+
+        const db = getDb();
+        const collection = db.collection("feedbacks");
+
+        const found = await resolveExistingDoc(collection, req.params.id);
+        if (!found) {
+            return res.status(404).json({ error: "not_found", message: "Feedback not found." });
+        }
+
+        await collection.deleteOne({ _id: found._id });
+        res.json({ ok: true });
+    } catch (err) {
+        next(err);
+    }
+}
+
+async function addTag(req, res, next) {
+    try {
+        const db = getDb();
+        const collection = db.collection("feedbacks");
+
+        const found = await resolveExistingDoc(collection, req.params.id);
+        if (!found) {
+            return res.status(404).json({ error: "not_found", message: "Feedback not found." });
+        }
+
+        if (!canEditFeedback(req.actor, found)) {
+            return res.status(403).json({ error: "forbidden", message: "Not allowed to edit this feedback." });
+        }
+
+        const tag = sanitizeTag(req.body ? req.body.tag : "");
+        if (!tag) {
+            return res.status(400).json({ error: "invalid_body", message: "Invalid tag." });
+        }
+
+        const historyEvent = {
+            at: now(),
+            action: "tag_added",
+            actorId: req.actor.userId,
+            role: req.actor.role,
+            details: { tag }
+        };
+
+        const result = await collection.findOneAndUpdate(
+            { _id: found._id },
+            { $addToSet: { tags: tag }, $set: { updatedAt: now() }, $push: { history: historyEvent } },
+            { returnDocument: "after" }
+        );
+
+        res.json({ item: result.value });
+    } catch (err) {
+        next(err);
+    }
+}
+
+async function removeTag(req, res, next) {
+    try {
+        const db = getDb();
+        const collection = db.collection("feedbacks");
+
+        const found = await resolveExistingDoc(collection, req.params.id);
+        if (!found) {
+            return res.status(404).json({ error: "not_found", message: "Feedback not found." });
+        }
+
+        if (!canEditFeedback(req.actor, found)) {
+            return res.status(403).json({ error: "forbidden", message: "Not allowed to edit this feedback." });
+        }
+
+        const tag = sanitizeTag(req.params.tag);
+        if (!tag) {
+            return res.status(400).json({ error: "invalid_params", message: "Invalid tag." });
+        }
+
+        const historyEvent = {
+            at: now(),
+            action: "tag_removed",
+            actorId: req.actor.userId,
+            role: req.actor.role,
+            details: { tag }
+        };
+
+        const result = await collection.findOneAndUpdate(
+            { _id: found._id },
+            { $pull: { tags: tag }, $set: { updatedAt: now() }, $push: { history: historyEvent } },
+            { returnDocument: "after" }
+        );
+
+        res.json({ item: result.value });
     } catch (err) {
         next(err);
     }
@@ -206,7 +404,7 @@ async function addComment(req, res, next) {
             return res.status(400).json({ error: "invalid_body", message: "Message is required." });
         }
 
-        const found = await resolveExistingId(collection, req.params.id);
+        const found = await resolveExistingDoc(collection, req.params.id);
         if (!found) {
             return res.status(404).json({ error: "not_found", message: "Feedback not found." });
         }
@@ -243,7 +441,7 @@ async function voteUp(req, res, next) {
         const db = getDb();
         const collection = db.collection("feedbacks");
 
-        const found = await resolveExistingId(collection, req.params.id);
+        const found = await resolveExistingDoc(collection, req.params.id);
         if (!found) {
             return res.status(404).json({ error: "not_found", message: "Feedback not found." });
         }
@@ -280,7 +478,7 @@ async function voteDown(req, res, next) {
         const db = getDb();
         const collection = db.collection("feedbacks");
 
-        const found = await resolveExistingId(collection, req.params.id);
+        const found = await resolveExistingDoc(collection, req.params.id);
         if (!found) {
             return res.status(404).json({ error: "not_found", message: "Feedback not found." });
         }
@@ -324,7 +522,7 @@ async function changeStatus(req, res, next) {
             return res.status(400).json({ error: "invalid_body", message: "Invalid status value." });
         }
 
-        const found = await resolveExistingId(collection, req.params.id);
+        const found = await resolveExistingDoc(collection, req.params.id);
         if (!found) {
             return res.status(404).json({ error: "not_found", message: "Feedback not found." });
         }
@@ -353,6 +551,10 @@ module.exports = {
     listFeedbacks,
     getFeedbackById,
     createFeedback,
+    patchFeedback,
+    deleteFeedback,
+    addTag,
+    removeTag,
     addComment,
     voteUp,
     voteDown,

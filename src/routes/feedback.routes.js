@@ -3,6 +3,10 @@ const {
     listFeedbacks,
     getFeedbackById,
     createFeedback,
+    patchFeedback,
+    deleteFeedback,
+    addTag,
+    removeTag,
     addComment,
     voteUp,
     voteDown,
@@ -14,6 +18,12 @@ const router = express.Router();
 router.get("/feedbacks", listFeedbacks);
 router.get("/feedbacks/:id", getFeedbackById);
 router.post("/feedbacks", createFeedback);
+
+router.patch("/feedbacks/:id", patchFeedback);
+router.delete("/feedbacks/:id", deleteFeedback);
+
+router.post("/feedbacks/:id/tags", addTag);
+router.delete("/feedbacks/:id/tags/:tag", removeTag);
 
 router.post("/feedbacks/:id/comments", addComment);
 router.post("/feedbacks/:id/votes/up", voteUp);
