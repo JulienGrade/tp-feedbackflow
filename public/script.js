@@ -375,6 +375,10 @@ function initEvents() {
     const btnRefresh = document.getElementById("btnRefresh");
     const btnPrev = document.getElementById("btnPrev");
     const btnNext = document.getElementById("btnNext");
+    const btnCreate = document.getElementById("btnCreateFeedback");
+    if (btnCreate) {
+        btnCreate.addEventListener("click", createFeedbackFromForm);
+    }
 
     if (btnSearch) btnSearch.addEventListener("click", applyFilters);
     if (btnReset) btnReset.addEventListener("click", resetFilters);
@@ -445,7 +449,6 @@ function initEvents() {
         });
     }
 
-    // Modal actions
     const btnAddComment = document.getElementById("btnAddComment");
     if (btnAddComment) {
         btnAddComment.addEventListener("click", async () => {
@@ -540,6 +543,58 @@ function initEvents() {
                 setActionMsg("Erreur lors de la mise à jour du statut.");
             }
         });
+    }
+}
+
+function setCreateMsg(text) {
+    const el = document.getElementById("createMsg");
+    if (el) el.textContent = text;
+}
+
+function parseTagsInput(value) {
+    return String(value || "")
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean);
+}
+
+async function createFeedbackFromForm() {
+    const typeEl = document.getElementById("newType");
+    const titleEl = document.getElementById("newTitle");
+    const descEl = document.getElementById("newDescription");
+    const tagsEl = document.getElementById("newTags");
+
+    const type = typeEl ? typeEl.value : "bug";
+    const title = titleEl ? titleEl.value.trim() : "";
+    const description = descEl ? descEl.value.trim() : "";
+    const tags = parseTagsInput(tagsEl ? tagsEl.value : "");
+
+    if (title.length < 3) {
+        setCreateMsg("Le titre doit faire au moins 3 caractères.");
+        return;
+    }
+
+    setCreateMsg("Création en cours...");
+
+    try {
+        await postJson("/api/feedbacks", {
+            type,
+            title,
+            description,
+            tags,
+            metadata: { device: "desktop", locale: "fr-FR" }
+        });
+
+        setCreateMsg("Feedback créé");
+        if (titleEl) titleEl.value = "";
+        if (descEl) descEl.value = "";
+        if (tagsEl) tagsEl.value = "";
+
+        state.page = 1;
+        await fetchFeedbacks();
+    } catch (err) {
+        console.error(err);
+        setCreateMsg("Erreur lors de la création.");
     }
 }
 
