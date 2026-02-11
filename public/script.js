@@ -9,6 +9,14 @@ const state = {
     total: 0
 };
 
+// Simulated actor (sent to API headers)
+const actor = {
+    userId: localStorage.getItem("ff_userId") || "user_1234",
+    role: localStorage.getItem("ff_role") || "user" // "user" or "admin"
+};
+
+let currentModalId = null;
+
 // ===== FR labels (UI) =====
 const TYPE_LABELS_FR = {
     bug: "Bug",
@@ -50,6 +58,41 @@ function buildQueryParams() {
     if (state.q) params.set("q", state.q);
 
     return params.toString();
+}
+
+// ===== API helpers (headers) =====
+async function apiFetch(url, options = {}) {
+    const headers = new Headers(options.headers || {});
+    headers.set("x-user-id", actor.userId);
+    headers.set("x-role", actor.role);
+
+    return fetch(url, { ...options, headers });
+}
+
+async function postJson(url, body) {
+    const res = await apiFetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body || {})
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+}
+
+async function patchJson(url, body) {
+    const res = await apiFetch(url, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body || {})
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+}
+
+async function postNoBody(url) {
+    const res = await apiFetch(url, { method: "POST" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
 }
 
 // ===== Rendering =====
@@ -125,9 +168,7 @@ function updatePager() {
     if (btnNext) btnNext.disabled = state.page >= state.pages;
 
     if (pageInfo) pageInfo.textContent = `${state.page} / ${state.pages}`;
-    if (resultsInfo) {
-        resultsInfo.textContent = `${state.total} résultat(s) • page ${state.page} / ${state.pages}`;
-    }
+    if (resultsInfo) resultsInfo.textContent = `${state.total} résultat(s) • page ${state.page} / ${state.pages}`;
 }
 
 // ===== API calls =====
@@ -179,7 +220,7 @@ async function fetchFeedbacks() {
 }
 
 async function loadFeedbackDetail(id) {
-    const res = await fetch(`/api/feedbacks/${encodeURIComponent(id)}`);
+    const res = await apiFetch(`/api/feedbacks/${encodeURIComponent(id)}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     return data.item;
@@ -194,6 +235,7 @@ function openModal() {
 function closeModal() {
     const overlay = document.getElementById("modalOverlay");
     if (overlay) overlay.classList.add("hidden");
+    currentModalId = null;
 }
 
 function renderTagPills(tags) {
@@ -236,15 +278,20 @@ function renderHistory(history) {
         .sort((a, b) => new Date(a.at) - new Date(b.at))
         .map((h) => {
             const date = formatDateFr(h.at);
-            const actor = h.role === "admin" ? "Admin" : "Utilisateur";
+            const actorLabel = h.role === "admin" ? "Admin" : "Utilisateur";
             return `
         <div class="rounded-xl border border-slate-200 bg-white p-2">
-          <p class="text-xs text-slate-500">${escapeHtml(date)} • ${escapeHtml(actor)}</p>
+          <p class="text-xs text-slate-500">${escapeHtml(date)} • ${escapeHtml(actorLabel)}</p>
           <p class="mt-1 text-sm text-slate-800">${escapeHtml(h.action)}</p>
         </div>
       `;
         })
         .join("");
+}
+
+function setActionMsg(text) {
+    const el = document.getElementById("modalActionMsg");
+    if (el) el.textContent = text;
 }
 
 function fillModal(item) {
@@ -274,6 +321,17 @@ function fillModal(item) {
     if (tagsEl) tagsEl.innerHTML = renderTagPills(item.tags || []);
     if (commentsEl) commentsEl.innerHTML = renderComments(item.comments || []);
     if (historyEl) historyEl.innerHTML = renderHistory(item.history || []);
+
+    const adminBox = document.getElementById("adminStatusBox");
+    if (adminBox) {
+        if (actor.role === "admin") adminBox.classList.remove("hidden");
+        else adminBox.classList.add("hidden");
+    }
+
+    const selectStatus = document.getElementById("selectStatus");
+    if (selectStatus) selectStatus.value = item.status || "open";
+
+    setActionMsg("—");
 }
 
 // ===== Filters =====
@@ -361,6 +419,7 @@ function initEvents() {
 
             try {
                 const id = btn.getAttribute("data-id");
+                currentModalId = id;
                 openModal();
 
                 const metaEl = document.getElementById("modalMeta");
@@ -385,7 +444,105 @@ function initEvents() {
             if (e.target === overlay) closeModal();
         });
     }
+
+    // Modal actions
+    const btnAddComment = document.getElementById("btnAddComment");
+    if (btnAddComment) {
+        btnAddComment.addEventListener("click", async () => {
+            try {
+                if (!currentModalId) return;
+
+                const input = document.getElementById("commentMessage");
+                const message = input ? input.value.trim() : "";
+                if (!message) {
+                    setActionMsg("Veuillez écrire un commentaire.");
+                    return;
+                }
+
+                setActionMsg("Envoi...");
+                await postJson(`/api/feedbacks/${encodeURIComponent(currentModalId)}/comments`, { message });
+
+                if (input) input.value = "";
+                setActionMsg("Commentaire ajouté.");
+
+                const updated = await loadFeedbackDetail(currentModalId);
+                fillModal(updated);
+                fetchFeedbacks();
+            } catch (err) {
+                console.error(err);
+                setActionMsg("Erreur lors de l’ajout du commentaire.");
+            }
+        });
+    }
+
+    const btnVoteUp = document.getElementById("btnVoteUp");
+    if (btnVoteUp) {
+        btnVoteUp.addEventListener("click", async () => {
+            try {
+                if (!currentModalId) return;
+                setActionMsg("Vote en cours...");
+                await postNoBody(`/api/feedbacks/${encodeURIComponent(currentModalId)}/votes/up`);
+                setActionMsg("Vote 👍 enregistré.");
+
+                const updated = await loadFeedbackDetail(currentModalId);
+                fillModal(updated);
+                fetchFeedbacks();
+            } catch (err) {
+                console.error(err);
+                setActionMsg("Erreur lors du vote 👍.");
+            }
+        });
+    }
+
+    const btnVoteDown = document.getElementById("btnVoteDown");
+    if (btnVoteDown) {
+        btnVoteDown.addEventListener("click", async () => {
+            try {
+                if (!currentModalId) return;
+                setActionMsg("Vote en cours...");
+                await postNoBody(`/api/feedbacks/${encodeURIComponent(currentModalId)}/votes/down`);
+                setActionMsg("Vote 👎 enregistré.");
+
+                const updated = await loadFeedbackDetail(currentModalId);
+                fillModal(updated);
+                fetchFeedbacks();
+            } catch (err) {
+                console.error(err);
+                setActionMsg("Erreur lors du vote 👎.");
+            }
+        });
+    }
+
+    const btnSaveStatus = document.getElementById("btnSaveStatus");
+    if (btnSaveStatus) {
+        btnSaveStatus.addEventListener("click", async () => {
+            try {
+                if (!currentModalId) return;
+
+                if (actor.role !== "admin") {
+                    setActionMsg("Action réservée aux administrateurs.");
+                    return;
+                }
+
+                const select = document.getElementById("selectStatus");
+                const status = select ? select.value : "";
+                if (!status) return;
+
+                setActionMsg("Mise à jour du statut...");
+                await patchJson(`/api/feedbacks/${encodeURIComponent(currentModalId)}/status`, { status });
+                setActionMsg("Statut mis à jour.");
+
+                const updated = await loadFeedbackDetail(currentModalId);
+                fillModal(updated);
+                fetchFeedbacks();
+            } catch (err) {
+                console.error(err);
+                setActionMsg("Erreur lors de la mise à jour du statut.");
+            }
+        });
+    }
 }
 
+// ===== Boot =====
 initEvents();
 fetchFeedbacks();

@@ -1,5 +1,6 @@
-const { getDb } = require("../db/mongo");
+const crypto = require("crypto");
 const { ObjectId } = require("mongodb");
+const { getDb } = require("../db/mongo");
 
 const ALLOWED_TYPES = new Set(["bug", "idea", "question", "review"]);
 const ALLOWED_STATUSES = new Set(["open", "in_progress", "resolved", "closed"]);
@@ -11,6 +12,38 @@ function parseIntSafe(value, fallback) {
 
 function clamp(n, min, max) {
     return Math.max(min, Math.min(max, n));
+}
+
+function now() {
+    return new Date();
+}
+
+function requireAdmin(req, res) {
+    if (!req.actor || req.actor.role !== "admin") {
+        res.status(403).json({ error: "forbidden", message: "Admin role required." });
+        return false;
+    }
+    return true;
+}
+
+// Find the document id with correct type (ObjectId or string) then reuse exact _id in updates
+async function resolveExistingId(collection, id) {
+    const sid = String(id || "");
+
+    // Try as ObjectId first (if valid)
+    if (ObjectId.isValid(sid)) {
+        const asObjectId = await collection.findOne(
+            { _id: new ObjectId(sid) },
+            { projection: { _id: 1, status: 1 } }
+        );
+        if (asObjectId) return asObjectId;
+    }
+
+    // Try as string
+    const asString = await collection.findOne({ _id: sid }, { projection: { _id: 1, status: 1 } });
+    if (asString) return asString;
+
+    return null;
 }
 
 async function listFeedbacks(req, res, next) {
@@ -29,20 +62,14 @@ async function listFeedbacks(req, res, next) {
 
         if (type) {
             if (!ALLOWED_TYPES.has(type)) {
-                return res.status(400).json({
-                    error: "invalid_query",
-                    message: "Invalid 'type' value."
-                });
+                return res.status(400).json({ error: "invalid_query", message: "Invalid 'type' value." });
             }
             filter.type = type;
         }
 
         if (status) {
             if (!ALLOWED_STATUSES.has(status)) {
-                return res.status(400).json({
-                    error: "invalid_query",
-                    message: "Invalid 'status' value."
-                });
+                return res.status(400).json({ error: "invalid_query", message: "Invalid 'status' value." });
             }
             filter.status = status;
         }
@@ -58,9 +85,7 @@ async function listFeedbacks(req, res, next) {
 
         const [items, total] = await Promise.all([
             collection
-                .find(filter, {
-                    projection: { title: 1, type: 1, status: 1, createdAt: 1, tags: 1 }
-                })
+                .find(filter, { projection: { title: 1, type: 1, status: 1, createdAt: 1, tags: 1 } })
                 .sort({ createdAt: -1 })
                 .skip(skip)
                 .limit(limit)
@@ -72,15 +97,7 @@ async function listFeedbacks(req, res, next) {
 
         res.json({
             items,
-            meta: {
-                page,
-                limit,
-                total,
-                pages,
-                type: type || null,
-                status: status || null,
-                q: q || null
-            }
+            meta: { page, limit, total, pages, type: type || null, status: status || null, q: q || null }
         });
     } catch (err) {
         next(err);
@@ -90,28 +107,178 @@ async function listFeedbacks(req, res, next) {
 async function getFeedbackById(req, res, next) {
     try {
         const db = getDb();
-        const { id } = req.params;
+        const collection = db.collection("feedbacks");
 
-        if (!ObjectId.isValid(id)) {
-            return res.status(400).json({
-                error: "invalid_id",
-                message: "Invalid feedback id."
-            });
+        const found = await resolveExistingId(collection, req.params.id);
+        if (!found) {
+            return res.status(404).json({ error: "not_found", message: "Feedback not found." });
         }
 
-        const item = await db.collection("feedbacks").findOne({ _id: new ObjectId(id) });
-
-        if (!item) {
-            return res.status(404).json({
-                error: "not_found",
-                message: "Feedback not found."
-            });
-        }
-
+        const item = await collection.findOne({ _id: found._id });
         res.json({ item });
     } catch (err) {
         next(err);
     }
 }
 
-module.exports = { listFeedbacks, getFeedbackById };
+async function addComment(req, res, next) {
+    try {
+        const db = getDb();
+        const collection = db.collection("feedbacks");
+
+        const message = req.body && req.body.message ? String(req.body.message).trim() : "";
+        if (!message || message.length < 2) {
+            return res.status(400).json({ error: "invalid_body", message: "Message is required." });
+        }
+
+        const found = await resolveExistingId(collection, req.params.id);
+        if (!found) {
+            return res.status(404).json({ error: "not_found", message: "Feedback not found." });
+        }
+
+        const comment = {
+            _id: `c_${crypto.randomUUID()}`,
+            userId: req.actor.userId,
+            message,
+            createdAt: now()
+        };
+
+        const historyEvent = {
+            at: now(),
+            action: "comment_added",
+            actorId: req.actor.userId,
+            role: req.actor.role,
+            details: { commentId: comment._id }
+        };
+
+        const result = await collection.findOneAndUpdate(
+            { _id: found._id },
+            { $push: { comments: comment, history: historyEvent }, $set: { updatedAt: now() } },
+            { returnDocument: "after" }
+        );
+
+        res.status(201).json({ item: result.value });
+    } catch (err) {
+        next(err);
+    }
+}
+
+async function voteUp(req, res, next) {
+    try {
+        const db = getDb();
+        const collection = db.collection("feedbacks");
+
+        const found = await resolveExistingId(collection, req.params.id);
+        if (!found) {
+            return res.status(404).json({ error: "not_found", message: "Feedback not found." });
+        }
+
+        const voter = req.actor.userId;
+
+        const historyEvent = {
+            at: now(),
+            action: "voted_up",
+            actorId: voter,
+            role: req.actor.role,
+            details: {}
+        };
+
+        const result = await collection.findOneAndUpdate(
+            { _id: found._id },
+            {
+                $addToSet: { "votes.up": voter },
+                $pull: { "votes.down": voter },
+                $push: { history: historyEvent },
+                $set: { updatedAt: now() }
+            },
+            { returnDocument: "after" }
+        );
+
+        res.json({ item: result.value });
+    } catch (err) {
+        next(err);
+    }
+}
+
+async function voteDown(req, res, next) {
+    try {
+        const db = getDb();
+        const collection = db.collection("feedbacks");
+
+        const found = await resolveExistingId(collection, req.params.id);
+        if (!found) {
+            return res.status(404).json({ error: "not_found", message: "Feedback not found." });
+        }
+
+        const voter = req.actor.userId;
+
+        const historyEvent = {
+            at: now(),
+            action: "voted_down",
+            actorId: voter,
+            role: req.actor.role,
+            details: {}
+        };
+
+        const result = await collection.findOneAndUpdate(
+            { _id: found._id },
+            {
+                $addToSet: { "votes.down": voter },
+                $pull: { "votes.up": voter },
+                $push: { history: historyEvent },
+                $set: { updatedAt: now() }
+            },
+            { returnDocument: "after" }
+        );
+
+        res.json({ item: result.value });
+    } catch (err) {
+        next(err);
+    }
+}
+
+async function changeStatus(req, res, next) {
+    try {
+        if (!requireAdmin(req, res)) return;
+
+        const db = getDb();
+        const collection = db.collection("feedbacks");
+
+        const nextStatus = req.body && req.body.status ? String(req.body.status) : "";
+        if (!ALLOWED_STATUSES.has(nextStatus)) {
+            return res.status(400).json({ error: "invalid_body", message: "Invalid status value." });
+        }
+
+        const found = await resolveExistingId(collection, req.params.id);
+        if (!found) {
+            return res.status(404).json({ error: "not_found", message: "Feedback not found." });
+        }
+
+        const historyEvent = {
+            at: now(),
+            action: "status_changed",
+            actorId: req.actor.userId,
+            role: req.actor.role,
+            details: { from: found.status, to: nextStatus }
+        };
+
+        const result = await collection.findOneAndUpdate(
+            { _id: found._id },
+            { $set: { status: nextStatus, updatedAt: now() }, $push: { history: historyEvent } },
+            { returnDocument: "after" }
+        );
+
+        res.json({ item: result.value });
+    } catch (err) {
+        next(err);
+    }
+}
+
+module.exports = {
+    listFeedbacks,
+    getFeedbackById,
+    addComment,
+    voteUp,
+    voteDown,
+    changeStatus
+};
