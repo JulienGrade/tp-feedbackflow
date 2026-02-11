@@ -9,10 +9,10 @@ function createApp() {
 
     app.use(express.json());
 
-    app.use("/public", express.static(path.join(process.cwd(), "public")));
+    app.use("/public", express.static(path.join(__dirname, "..", "public")));
 
     app.get("/", (req, res) => {
-        res.sendFile(path.join(process.cwd(), "views", "index.html"));
+        res.sendFile(path.join(__dirname, "..", "views", "index.html"));
     });
 
     app.use("/api", actorMiddleware);
