@@ -72,6 +72,17 @@ function canEditInUi(item) {
     return actor.userId && item.userId && actor.userId === item.userId;
 }
 
+function updateSortBadge() {
+    const el = document.getElementById("sortBadge");
+    if (!el) return;
+
+    if (state.q && state.q.length > 0) {
+        el.textContent = "Tri : pertinence";
+    } else {
+        el.textContent = "Tri : récent";
+    }
+}
+
 // ===== API helpers (headers) =====
 async function apiFetch(url, options = {}) {
     const headers = new Headers(options.headers || {});
@@ -153,6 +164,11 @@ function renderCard(item) {
     )}</span></p>
           <h3 class="mt-1 text-sm font-semibold text-slate-900">${title}</h3>
           <p class="mt-2 text-xs text-slate-500">Créé le ${escapeHtml(createdAt)}</p>
+        ${
+            typeof item.score === "number"
+                ? `<p class="mt-1 text-[11px] text-slate-400">Pertinence : ${item.score.toFixed(2)}</p>`
+                : ""
+        }
         </div>
         ${badgeHtmlForStatus(item.status)}
       </div>
@@ -214,6 +230,7 @@ async function fetchFeedbacks() {
         const items = Array.isArray(data.items) ? data.items : [];
         const meta = data.meta || {};
 
+        updateSortBadge();
         state.total = Number(meta.total || 0);
         state.pages = Number(meta.pages || 1);
 
@@ -445,6 +462,7 @@ function readFiltersIntoState() {
 }
 
 function applyFilters() {
+    updateSortBadge();
     readFiltersIntoState();
     state.page = 1;
     fetchFeedbacks();
@@ -463,7 +481,7 @@ function resetFilters() {
     state.status = "";
     state.q = "";
     state.page = 1;
-
+    updateSortBadge();
     fetchFeedbacks();
 }
 
@@ -844,4 +862,5 @@ function initEvents() {
 
 // ===== Boot =====
 initEvents();
+updateSortBadge();
 fetchFeedbacks();
