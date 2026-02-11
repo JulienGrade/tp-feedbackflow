@@ -263,20 +263,42 @@ function renderComments(comments) {
     if (!comments || comments.length === 0) {
         return `<p class="text-sm text-slate-600">Aucun commentaire.</p>`;
     }
+
+    const canDelete = (c) => actor.role === "admin" || (actor.userId && c.userId === actor.userId);
+
     return comments
         .slice()
         .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
         .map((c) => {
             const date = formatDateFr(c.createdAt);
+
+            const deleteBtn = canDelete(c)
+                ? `
+          <button
+            class="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 active:bg-slate-100"
+            data-action="delete-comment"
+            data-comment-id="${escapeHtml(c._id)}"
+            type="button"
+            title="Supprimer le commentaire"
+          >
+            🗑️
+          </button>
+        `
+                : "";
+
             return `
         <div class="rounded-xl border border-slate-200 bg-slate-50 p-2">
-          <p class="text-xs text-slate-500">${escapeHtml(c.userId)} • ${escapeHtml(date)}</p>
+          <div class="flex items-start justify-between gap-2">
+            <p class="text-xs text-slate-500">${escapeHtml(c.userId)} • ${escapeHtml(date)}</p>
+            ${deleteBtn}
+          </div>
           <p class="mt-1 text-sm text-slate-800">${escapeHtml(c.message)}</p>
         </div>
       `;
         })
         .join("");
 }
+
 
 function renderHistory(history) {
     if (!history || history.length === 0) {
@@ -518,6 +540,26 @@ async function handleAddComment() {
     }
 }
 
+async function handleDeleteComment(commentId) {
+    try {
+        if (!currentModalId) return;
+
+        const ok = window.confirm("Supprimer ce commentaire ?");
+        if (!ok) return;
+
+        setActionMsg("Suppression du commentaire...");
+        await deleteReq(
+            `/api/feedbacks/${encodeURIComponent(currentModalId)}/comments/${encodeURIComponent(commentId)}`
+        );
+        setActionMsg("Commentaire supprimé ✅");
+
+        await refreshModalAndList();
+    } catch (err) {
+        console.error(err);
+        setActionMsg("Erreur lors de la suppression du commentaire.");
+    }
+}
+
 async function handleVoteUp() {
     try {
         if (!currentModalId) return;
@@ -744,6 +786,17 @@ function initEvents() {
                 if (metaEl) metaEl.textContent = "Erreur de chargement";
             }
         });
+        const commentsContainer = document.getElementById("modalComments");
+        if (commentsContainer) {
+            commentsContainer.addEventListener("click", (e) => {
+                const btn = e.target.closest('button[data-action="delete-comment"]');
+                if (!btn) return;
+                const commentId = btn.getAttribute("data-comment-id");
+                if (!commentId) return;
+                handleDeleteComment(commentId);
+            });
+        }
+
     }
 
     const btnCloseModal = document.getElementById("btnCloseModal");
