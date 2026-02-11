@@ -296,6 +296,25 @@ Pour un déploiement réel :
 
 ------------------------------------------------------------------------
 
-## Licence
+## Quand mongoose est recommandé ? 
 
-MIT
+- Quand on a de nombreux documents dans lesquels on doit mettre en place de nombreuses références
+- Quand tu veux standardiser, sécuriser et industrialiser une grosse base de code.
+
+Avec le driver, si tu oublies une validation, tu peux insérer n’importe quoi.
+Avec Mongoose, tu peux imposer required, minLength, enums, types, etc. de manière centralisée.
+
+Casting automatique des types
+Exemple classique : ObjectId géré automatiquement, dates converties, etc.
+En driver natif, tu dois être explicite partout (ce qui est très bien, mais plus verbeux).
+
+Hooks (middleware) au niveau modèle
+pre('save'), pre('findOneAndUpdate'), etc.
+Pratique pour : audit, updatedAt, normalisation de tags, logs, etc.
+Sans Mongoose, tu dois appliquer ces règles manuellement dans tes handlers/services (ce que tu fais déjà).
+
+Populate “simple” pour les références
+Ça ne fait pas de vraie jointure magique (MongoDB fait un $lookup au final), mais ça standardise le pattern.
+
+Plugins / patterns réutilisables
+Soft delete, pagination, validation, optimistic concurrency, etc.
