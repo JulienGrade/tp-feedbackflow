@@ -30,7 +30,6 @@ function requireAdmin(req, res) {
 async function resolveExistingId(collection, id) {
     const sid = String(id || "");
 
-    // Try as ObjectId first (if valid)
     if (ObjectId.isValid(sid)) {
         const asObjectId = await collection.findOne(
             { _id: new ObjectId(sid) },
@@ -39,11 +38,23 @@ async function resolveExistingId(collection, id) {
         if (asObjectId) return asObjectId;
     }
 
-    // Try as string
     const asString = await collection.findOne({ _id: sid }, { projection: { _id: 1, status: 1 } });
     if (asString) return asString;
 
     return null;
+}
+
+function pickObject(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    return value;
+}
+
+function sanitizeTags(tags) {
+    if (!Array.isArray(tags)) return [];
+    const cleaned = tags
+        .map((t) => String(t || "").trim().toLowerCase())
+        .filter((t) => t.length >= 1 && t.length <= 24);
+    return Array.from(new Set(cleaned)).slice(0, 10);
 }
 
 async function listFeedbacks(req, res, next) {
@@ -116,6 +127,70 @@ async function getFeedbackById(req, res, next) {
 
         const item = await collection.findOne({ _id: found._id });
         res.json({ item });
+    } catch (err) {
+        next(err);
+    }
+}
+
+async function createFeedback(req, res, next) {
+    try {
+        const db = getDb();
+        const collection = db.collection("feedbacks");
+
+        const title = req.body && req.body.title ? String(req.body.title).trim() : "";
+        const description = req.body && req.body.description ? String(req.body.description).trim() : "";
+        const type = req.body && req.body.type ? String(req.body.type) : "";
+        const tags = req.body ? req.body.tags : [];
+
+        // Optional heterogeneous data
+        const metadata = pickObject(req.body ? req.body.metadata : {});
+        const customFields = pickObject(req.body ? req.body.customFields : {});
+
+        if (title.length < 3 || title.length > 120) {
+            return res.status(400).json({ error: "invalid_body", message: "Title must be 3-120 chars." });
+        }
+
+        if (!ALLOWED_TYPES.has(type)) {
+            return res.status(400).json({ error: "invalid_body", message: "Invalid type value." });
+        }
+
+        // Description is optional but if provided keep it sane
+        if (description && description.length > 2000) {
+            return res
+                .status(400)
+                .json({ error: "invalid_body", message: "Description must be <= 2000 chars." });
+        }
+
+        const doc = {
+            // Let Mongo create _id (ObjectId) — this is the preferred default
+            userId: req.actor.userId,
+            type,
+            status: "open",
+            title,
+            description: description || "",
+            tags: sanitizeTags(tags),
+            votes: { up: [], down: [] },
+            comments: [],
+            metadata,
+            customFields,
+            createdAt: now(),
+            updatedAt: now(),
+            history: [
+                {
+                    at: now(),
+                    action: "created",
+                    actorId: req.actor.userId,
+                    role: req.actor.role,
+                    details: { status: "open" }
+                }
+            ]
+        };
+
+        const result = await collection.insertOne(doc);
+
+        const item = await collection.findOne({ _id: result.insertedId });
+
+        res.status(201).json({ item });
     } catch (err) {
         next(err);
     }
@@ -277,6 +352,7 @@ async function changeStatus(req, res, next) {
 module.exports = {
     listFeedbacks,
     getFeedbackById,
+    createFeedback,
     addComment,
     voteUp,
     voteDown,

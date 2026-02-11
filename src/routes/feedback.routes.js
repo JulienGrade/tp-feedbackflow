@@ -2,6 +2,7 @@ const express = require("express");
 const {
     listFeedbacks,
     getFeedbackById,
+    createFeedback,
     addComment,
     voteUp,
     voteDown,
@@ -12,6 +13,7 @@ const router = express.Router();
 
 router.get("/feedbacks", listFeedbacks);
 router.get("/feedbacks/:id", getFeedbackById);
+router.post("/feedbacks", createFeedback);
 
 router.post("/feedbacks/:id/comments", addComment);
 router.post("/feedbacks/:id/votes/up", voteUp);
