@@ -1,132 +1,7 @@
-// ===== State =====
-const state = {
-    type: "",
-    status: "",
-    q: "",
-    page: 1,
-    limit: 12,
-    pages: 1,
-    total: 0
-};
-
-// Simulated actor (sent to API headers)
-const actor = {
-    userId: localStorage.getItem("ff_userId") || "user_1234",
-    role: localStorage.getItem("ff_role") || "user" // "user" or "admin"
-};
-
-let currentModalId = null;
-let currentModalItem = null;
-
-// ===== FR labels (UI) =====
-const TYPE_LABELS_FR = {
-    bug: "Bug",
-    idea: "Idée",
-    question: "Question",
-    review: "Avis"
-};
-
-const STATUS_LABELS_FR = {
-    open: "Ouvert",
-    in_progress: "En cours",
-    resolved: "Résolu",
-    closed: "Fermé"
-};
-
-// ===== Utils =====
-function escapeHtml(str) {
-    return String(str)
-        .replaceAll("&", "&amp;")
-        .replaceAll("<", "&lt;")
-        .replaceAll(">", "&gt;")
-        .replaceAll('"', "&quot;")
-        .replaceAll("'", "&#039;");
-}
-
-function formatDateFr(isoOrDate) {
-    const d = new Date(isoOrDate);
-    if (Number.isNaN(d.getTime())) return "—";
-    return d.toLocaleDateString("fr-FR", { year: "numeric", month: "short", day: "2-digit" });
-}
-
-function buildQueryParams() {
-    const params = new URLSearchParams();
-    params.set("page", String(state.page));
-    params.set("limit", String(state.limit));
-    if (state.type) params.set("type", state.type);
-    if (state.status) params.set("status", state.status);
-    if (state.q) params.set("q", state.q);
-    return params.toString();
-}
-
-function parseTagsInput(value) {
-    return String(value || "")
-        .split(",")
-        .map((t) => t.trim())
-        .filter(Boolean);
-}
-
-function canEditInUi(item) {
-    if (!item) return false;
-    if (actor.role === "admin") return true;
-    return actor.userId && item.userId && actor.userId === item.userId;
-}
-
-function updateSortBadge() {
-    const el = document.getElementById("sortBadge");
-    if (!el) return;
-
-    if (state.q && state.q.length > 0) {
-        el.textContent = "Tri : pertinence";
-    } else {
-        el.textContent = "Tri : récent";
-    }
-}
-
-// ===== API helpers (headers) =====
-async function apiFetch(url, options = {}) {
-    const headers = new Headers(options.headers || {});
-    headers.set("x-user-id", actor.userId);
-    headers.set("x-role", actor.role);
-    return fetch(url, { ...options, headers });
-}
-
-async function readJsonOrThrow(res) {
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-        const msg = data && data.message ? data.message : `HTTP ${res.status}`;
-        throw new Error(msg);
-    }
-    return data;
-}
-
-async function postJson(url, body) {
-    const res = await apiFetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body || {})
-    });
-    return readJsonOrThrow(res);
-}
-
-async function patchJson(url, body) {
-    const res = await apiFetch(url, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body || {})
-    });
-    return readJsonOrThrow(res);
-}
-
-async function deleteReq(url) {
-    const res = await apiFetch(url, { method: "DELETE" });
-    return readJsonOrThrow(res);
-}
-
-async function postNoBody(url) {
-    const res = await apiFetch(url, { method: "POST" });
-    return readJsonOrThrow(res);
-}
+import { state, actor, currentModalId, currentModalItem, setCurrentModalId, setCurrentModalItem } from "./state.js";
+import { TYPE_LABELS_FR, STATUS_LABELS_FR } from "./labels.fr.js";
+import { escapeHtml, formatDateFr, parseTagsInput, canEditInUi, updateSortBadge, buildQueryParams } from "./utils.js";
+import { apiFetch, readJsonOrThrow, postJson, patchJson, deleteReq, postNoBody, loadFeedbackDetail } from "./api.js";
 
 // ===== Rendering =====
 function badgeHtmlForStatus(status) {
@@ -164,11 +39,11 @@ function renderCard(item) {
     )}</span></p>
           <h3 class="mt-1 text-sm font-semibold text-slate-900">${title}</h3>
           <p class="mt-2 text-xs text-slate-500">Créé le ${escapeHtml(createdAt)}</p>
-        ${
-            typeof item.score === "number"
-                ? `<p class="mt-1 text-[11px] text-slate-400">Pertinence : ${item.score.toFixed(2)}</p>`
-                : ""
-        }
+          ${
+        typeof item.score === "number"
+            ? `<p class="mt-1 text-[11px] text-slate-400">Pertinence : ${item.score.toFixed(2)}</p>`
+            : ""
+    }
         </div>
         ${badgeHtmlForStatus(item.status)}
       </div>
@@ -209,7 +84,7 @@ function updatePager() {
     if (resultsInfo) resultsInfo.textContent = `${state.total} résultat(s) • page ${state.page} / ${state.pages}`;
 }
 
-// ===== API calls =====
+// ===== Data loading =====
 async function fetchFeedbacks() {
     setLoading(true);
 
@@ -230,7 +105,6 @@ async function fetchFeedbacks() {
         const items = Array.isArray(data.items) ? data.items : [];
         const meta = data.meta || {};
 
-        updateSortBadge();
         state.total = Number(meta.total || 0);
         state.pages = Number(meta.pages || 1);
 
@@ -241,6 +115,7 @@ async function fetchFeedbacks() {
             listEl.innerHTML = items.map(renderCard).join("");
         }
 
+        updateSortBadge();
         updatePager();
     } catch (err) {
         console.error(err);
@@ -257,13 +132,7 @@ async function fetchFeedbacks() {
     }
 }
 
-async function loadFeedbackDetail(id) {
-    const res = await apiFetch(`/api/feedbacks/${encodeURIComponent(id)}`);
-    const data = await readJsonOrThrow(res);
-    return data.item;
-}
-
-// ===== Modal =====
+// ===== Modal (still in main for now; we extract next step) =====
 function openModal() {
     const overlay = document.getElementById("modalOverlay");
     if (overlay) overlay.classList.remove("hidden");
@@ -272,10 +141,11 @@ function openModal() {
 function closeModal() {
     const overlay = document.getElementById("modalOverlay");
     if (overlay) overlay.classList.add("hidden");
-    currentModalId = null;
-    currentModalItem = null;
+    setCurrentModalId(null);
+    setCurrentModalItem(null);
 }
 
+// Minimal renderers (kept here for now; we extract in next step)
 function renderComments(comments) {
     if (!comments || comments.length === 0) {
         return `<p class="text-sm text-slate-600">Aucun commentaire.</p>`;
@@ -315,7 +185,6 @@ function renderComments(comments) {
         })
         .join("");
 }
-
 
 function renderHistory(history) {
     if (!history || history.length === 0) {
@@ -368,24 +237,21 @@ function setActionMsg(text) {
     const el = document.getElementById("modalActionMsg");
     if (el) el.textContent = text;
 }
-
 function setTagMsg(text) {
     const el = document.getElementById("tagMsg");
     if (el) el.textContent = text;
 }
-
 function setEditMsg(text) {
     const el = document.getElementById("editMsg");
     if (el) el.textContent = text;
 }
-
 function setCreateMsg(text) {
     const el = document.getElementById("createMsg");
     if (el) el.textContent = text;
 }
 
 function fillModal(item) {
-    currentModalItem = item;
+    setCurrentModalItem(item);
 
     const typeLabel = TYPE_LABELS_FR[item.type] || item.type;
     const statusLabel = STATUS_LABELS_FR[item.status] || item.status;
@@ -405,7 +271,6 @@ function fillModal(item) {
     if (statusEl) statusEl.textContent = statusLabel;
     if (votesEl) votesEl.textContent = `👍 ${up} • 👎 ${down}`;
 
-    // Edit form values
     const editType = document.getElementById("editType");
     const editTitle = document.getElementById("editTitle");
     const editDesc = document.getElementById("editDescription");
@@ -413,23 +278,19 @@ function fillModal(item) {
     if (editTitle) editTitle.value = item.title || "";
     if (editDesc) editDesc.value = item.description || "";
 
-    // Editable?
     const editable = canEditInUi(item);
     if (editType) editType.disabled = !editable;
     if (editTitle) editTitle.disabled = !editable;
     if (editDesc) editDesc.disabled = !editable;
 
-    // Tags
     const tagsEl = document.getElementById("modalTags");
     if (tagsEl) tagsEl.innerHTML = renderTagPills(item.tags || [], editable);
 
-    // Comments / History
     const commentsEl = document.getElementById("modalComments");
     const historyEl = document.getElementById("modalHistory");
     if (commentsEl) commentsEl.innerHTML = renderComments(item.comments || []);
     if (historyEl) historyEl.innerHTML = renderHistory(item.history || []);
 
-    // Admin boxes
     const adminBox = document.getElementById("adminStatusBox");
     if (adminBox) {
         if (actor.role === "admin") adminBox.classList.remove("hidden");
@@ -450,7 +311,14 @@ function fillModal(item) {
     setEditMsg(editable ? "—" : "Non autorisé (admin ou propriétaire).");
 }
 
-// ===== Filters =====
+async function refreshModalAndList() {
+    if (!currentModalId) return;
+    const updated = await loadFeedbackDetail(currentModalId);
+    fillModal(updated);
+    fetchFeedbacks();
+}
+
+// ===== Filters + Create + Actions (kept; extracted next step) =====
 function readFiltersIntoState() {
     const typeEl = document.getElementById("type");
     const statusEl = document.getElementById("status");
@@ -462,8 +330,8 @@ function readFiltersIntoState() {
 }
 
 function applyFilters() {
-    updateSortBadge();
     readFiltersIntoState();
+    updateSortBadge();
     state.page = 1;
     fetchFeedbacks();
 }
@@ -481,11 +349,11 @@ function resetFilters() {
     state.status = "";
     state.q = "";
     state.page = 1;
+
     updateSortBadge();
     fetchFeedbacks();
 }
 
-// ===== Create =====
 async function createFeedbackFromForm() {
     const typeEl = document.getElementById("newType");
     const titleEl = document.getElementById("newTitle");
@@ -513,7 +381,7 @@ async function createFeedbackFromForm() {
             metadata: { device: "desktop", locale: "fr-FR" }
         });
 
-        setCreateMsg("Feedback créé");
+        setCreateMsg("Feedback créé ✅");
         if (titleEl) titleEl.value = "";
         if (descEl) descEl.value = "";
         if (tagsEl) tagsEl.value = "";
@@ -526,14 +394,7 @@ async function createFeedbackFromForm() {
     }
 }
 
-// ===== Modal actions =====
-async function refreshModalAndList() {
-    if (!currentModalId) return;
-    const updated = await loadFeedbackDetail(currentModalId);
-    fillModal(updated);
-    fetchFeedbacks();
-}
-
+// Modal actions
 async function handleAddComment() {
     try {
         if (!currentModalId) return;
@@ -549,32 +410,11 @@ async function handleAddComment() {
         await postJson(`/api/feedbacks/${encodeURIComponent(currentModalId)}/comments`, { message });
 
         if (input) input.value = "";
-        setActionMsg("Commentaire ajouté");
-
+        setActionMsg("Commentaire ajouté ✅");
         await refreshModalAndList();
     } catch (err) {
         console.error(err);
         setActionMsg("Erreur lors de l’ajout du commentaire.");
-    }
-}
-
-async function handleDeleteComment(commentId) {
-    try {
-        if (!currentModalId) return;
-
-        const ok = window.confirm("Supprimer ce commentaire ?");
-        if (!ok) return;
-
-        setActionMsg("Suppression du commentaire...");
-        await deleteReq(
-            `/api/feedbacks/${encodeURIComponent(currentModalId)}/comments/${encodeURIComponent(commentId)}`
-        );
-        setActionMsg("Commentaire supprimé ✅");
-
-        await refreshModalAndList();
-    } catch (err) {
-        console.error(err);
-        setActionMsg("Erreur lors de la suppression du commentaire.");
     }
 }
 
@@ -583,7 +423,7 @@ async function handleVoteUp() {
         if (!currentModalId) return;
         setActionMsg("Vote en cours...");
         await postNoBody(`/api/feedbacks/${encodeURIComponent(currentModalId)}/votes/up`);
-        setActionMsg("Vote 👍 enregistré");
+        setActionMsg("Vote 👍 enregistré ✅");
         await refreshModalAndList();
     } catch (err) {
         console.error(err);
@@ -596,7 +436,7 @@ async function handleVoteDown() {
         if (!currentModalId) return;
         setActionMsg("Vote en cours...");
         await postNoBody(`/api/feedbacks/${encodeURIComponent(currentModalId)}/votes/down`);
-        setActionMsg("Vote 👎 enregistré");
+        setActionMsg("Vote 👎 enregistré ✅");
         await refreshModalAndList();
     } catch (err) {
         console.error(err);
@@ -619,8 +459,7 @@ async function handleSaveStatus() {
 
         setActionMsg("Mise à jour du statut...");
         await patchJson(`/api/feedbacks/${encodeURIComponent(currentModalId)}/status`, { status });
-        setActionMsg("Statut mis à jour");
-
+        setActionMsg("Statut mis à jour ✅");
         await refreshModalAndList();
     } catch (err) {
         console.error(err);
@@ -654,8 +493,7 @@ async function handleSaveEdit() {
 
         setEditMsg("Enregistrement...");
         await patchJson(`/api/feedbacks/${encodeURIComponent(currentModalId)}`, payload);
-        setEditMsg("Modifications enregistrées");
-
+        setEditMsg("Modifications enregistrées ✅");
         await refreshModalAndList();
     } catch (err) {
         console.error(err);
@@ -682,8 +520,7 @@ async function handleAddTag() {
         setTagMsg("Ajout...");
         await postJson(`/api/feedbacks/${encodeURIComponent(currentModalId)}/tags`, { tag });
         if (input) input.value = "";
-        setTagMsg("Tag ajouté");
-
+        setTagMsg("Tag ajouté ✅");
         await refreshModalAndList();
     } catch (err) {
         console.error(err);
@@ -702,8 +539,7 @@ async function handleRemoveTag(tag) {
 
         setTagMsg("Suppression...");
         await deleteReq(`/api/feedbacks/${encodeURIComponent(currentModalId)}/tags/${encodeURIComponent(tag)}`);
-        setTagMsg("Tag retiré");
-
+        setTagMsg("Tag retiré ✅");
         await refreshModalAndList();
     } catch (err) {
         console.error(err);
@@ -725,7 +561,7 @@ async function handleDeleteFeedback() {
 
         setActionMsg("Suppression...");
         await deleteReq(`/api/feedbacks/${encodeURIComponent(currentModalId)}`);
-        setActionMsg("Supprimé");
+        setActionMsg("Supprimé ✅");
 
         closeModal();
         state.page = 1;
@@ -733,6 +569,24 @@ async function handleDeleteFeedback() {
     } catch (err) {
         console.error(err);
         setActionMsg("Erreur lors de la suppression.");
+    }
+}
+
+async function handleDeleteComment(commentId) {
+    try {
+        if (!currentModalId) return;
+
+        const ok = window.confirm("Supprimer ce commentaire ?");
+        if (!ok) return;
+
+        setActionMsg("Suppression du commentaire...");
+        await deleteReq(`/api/feedbacks/${encodeURIComponent(currentModalId)}/comments/${encodeURIComponent(commentId)}`);
+        setActionMsg("Commentaire supprimé ✅");
+
+        await refreshModalAndList();
+    } catch (err) {
+        console.error(err);
+        setActionMsg("Erreur lors de la suppression du commentaire.");
     }
 }
 
@@ -790,7 +644,7 @@ function initEvents() {
 
             try {
                 const id = btn.getAttribute("data-id");
-                currentModalId = id;
+                setCurrentModalId(id);
                 openModal();
 
                 const metaEl = document.getElementById("modalMeta");
@@ -804,17 +658,6 @@ function initEvents() {
                 if (metaEl) metaEl.textContent = "Erreur de chargement";
             }
         });
-        const commentsContainer = document.getElementById("modalComments");
-        if (commentsContainer) {
-            commentsContainer.addEventListener("click", (e) => {
-                const btn = e.target.closest('button[data-action="delete-comment"]');
-                if (!btn) return;
-                const commentId = btn.getAttribute("data-comment-id");
-                if (!commentId) return;
-                handleDeleteComment(commentId);
-            });
-        }
-
     }
 
     const btnCloseModal = document.getElementById("btnCloseModal");
@@ -856,6 +699,17 @@ function initEvents() {
             const tag = btn.getAttribute("data-tag");
             if (!tag) return;
             handleRemoveTag(tag);
+        });
+    }
+
+    const commentsContainer = document.getElementById("modalComments");
+    if (commentsContainer) {
+        commentsContainer.addEventListener("click", (e) => {
+            const btn = e.target.closest('button[data-action="delete-comment"]');
+            if (!btn) return;
+            const commentId = btn.getAttribute("data-comment-id");
+            if (!commentId) return;
+            handleDeleteComment(commentId);
         });
     }
 }
