@@ -1,8 +1,8 @@
 const path = require("path");
 const express = require("express");
 const { registerRoutes } = require("./routes");
-const { errorMiddleware } = require("./middlewares/error.middleware");
 const { actorMiddleware } = require("./middlewares/actor.middleware");
+const { notFound, errorHandler } = require("./middlewares/error.middleware");
 
 function createApp() {
     const app = express();
@@ -19,12 +19,7 @@ function createApp() {
 
     registerRoutes(app);
 
-    app.use("/api", (req, res) => {
-        res.status(404).json({
-            error: "route_not_found",
-            message: "This API route does not exist."
-        });
-    });
+    app.use("/api", notFound);
 
     app.use((req, res) => {
         res.status(404).send(
@@ -36,7 +31,7 @@ function createApp() {
         );
     });
 
-    app.use(errorMiddleware);
+    app.use(errorHandler);
 
     return app;
 }

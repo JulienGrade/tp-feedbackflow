@@ -1,20 +1,33 @@
-function errorMiddleware(err, req, res, next) {
-    console.error("[error]", err);
-
-    if (req.path.startsWith("/api")) {
-        return res.status(500).json({
-            error: "internal_server_error",
-            message: "Something went wrong."
-        });
-    }
-
-    res.status(500).send(
-        `<main style="font-family:system-ui;padding:32px">
-      <h1>Erreur</h1>
-      <p>Une erreur est survenue.</p>
-      <a href="/">Retour à l’accueil</a>
-    </main>`
-    );
+function notFound(req, res) {
+    res.status(404).json({
+        error: "not_found",
+        message: "Route not found."
+    });
 }
 
-module.exports = { errorMiddleware };
+function errorHandler(err, req, res, next) {
+    const statusCode = Number(err.statusCode || err.status || 500);
+
+    const payload = {
+        error: err.code || "internal_error",
+        message: err.message || "Internal server error."
+    };
+
+    const isProd = process.env.NODE_ENV === "production";
+
+    console.error("[error]", {
+        statusCode,
+        error: payload.error,
+        message: payload.message,
+        method: req.method,
+        path: req.originalUrl
+    });
+
+    if (!isProd && err.stack) {
+        payload.stack = err.stack;
+    }
+
+    res.status(statusCode).json(payload);
+}
+
+module.exports = { notFound, errorHandler };
