@@ -1,3 +1,4 @@
+// ===== State =====
 const state = {
     type: "",
     status: "",
@@ -8,6 +9,7 @@ const state = {
     total: 0
 };
 
+// ===== FR labels (UI) =====
 const TYPE_LABELS_FR = {
     bug: "Bug",
     idea: "Idée",
@@ -22,6 +24,7 @@ const STATUS_LABELS_FR = {
     closed: "Fermé"
 };
 
+// ===== Utils =====
 function escapeHtml(str) {
     return String(str)
         .replaceAll("&", "&amp;")
@@ -49,6 +52,7 @@ function buildQueryParams() {
     return params.toString();
 }
 
+// ===== Rendering =====
 function badgeHtmlForStatus(status) {
     const label = STATUS_LABELS_FR[status] || status;
     return `<span class="text-xs px-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 text-slate-700">${escapeHtml(
@@ -97,7 +101,6 @@ function renderCard(item) {
           class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold shadow-sm hover:bg-slate-50 active:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-300"
           data-action="open"
           data-id="${escapeHtml(item._id)}"
-          title="Détail (étape suivante)"
         >
           Détail
         </button>
@@ -108,6 +111,7 @@ function renderCard(item) {
 
 function setLoading(isLoading) {
     const resultsInfo = document.getElementById("resultsInfo");
+    if (!resultsInfo) return;
     if (isLoading) resultsInfo.textContent = "Chargement...";
 }
 
@@ -117,13 +121,16 @@ function updatePager() {
     const pageInfo = document.getElementById("pageInfo");
     const resultsInfo = document.getElementById("resultsInfo");
 
-    btnPrev.disabled = state.page <= 1;
-    btnNext.disabled = state.page >= state.pages;
+    if (btnPrev) btnPrev.disabled = state.page <= 1;
+    if (btnNext) btnNext.disabled = state.page >= state.pages;
 
-    pageInfo.textContent = `${state.page} / ${state.pages}`;
-    resultsInfo.textContent = `${state.total} résultat(s) • page ${state.page} / ${state.pages}`;
+    if (pageInfo) pageInfo.textContent = `${state.page} / ${state.pages}`;
+    if (resultsInfo) {
+        resultsInfo.textContent = `${state.total} résultat(s) • page ${state.page} / ${state.pages}`;
+    }
 }
 
+// ===== API calls =====
 async function fetchFeedbacks() {
     setLoading(true);
 
@@ -131,8 +138,10 @@ async function fetchFeedbacks() {
     const emptyEl = document.getElementById("emptyState");
     const errorEl = document.getElementById("errorState");
 
-    emptyEl.classList.add("hidden");
-    errorEl.classList.add("hidden");
+    if (!listEl) return;
+
+    if (emptyEl) emptyEl.classList.add("hidden");
+    if (errorEl) errorEl.classList.add("hidden");
 
     try {
         const query = buildQueryParams();
@@ -140,7 +149,6 @@ async function fetchFeedbacks() {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
         const data = await res.json();
-
         const items = Array.isArray(data.items) ? data.items : [];
         const meta = data.meta || {};
 
@@ -149,7 +157,7 @@ async function fetchFeedbacks() {
 
         if (items.length === 0) {
             listEl.innerHTML = "";
-            emptyEl.classList.remove("hidden");
+            if (emptyEl) emptyEl.classList.remove("hidden");
         } else {
             listEl.innerHTML = items.map(renderCard).join("");
         }
@@ -158,18 +166,125 @@ async function fetchFeedbacks() {
     } catch (err) {
         console.error(err);
         listEl.innerHTML = "";
-        errorEl.classList.remove("hidden");
-        document.getElementById("resultsInfo").textContent = "Erreur";
-        document.getElementById("pageInfo").textContent = "—";
-        document.getElementById("btnPrev").disabled = true;
-        document.getElementById("btnNext").disabled = true;
+        if (errorEl) errorEl.classList.remove("hidden");
+        const resultsInfo = document.getElementById("resultsInfo");
+        const pageInfo = document.getElementById("pageInfo");
+        if (resultsInfo) resultsInfo.textContent = "Erreur";
+        if (pageInfo) pageInfo.textContent = "—";
+        const btnPrev = document.getElementById("btnPrev");
+        const btnNext = document.getElementById("btnNext");
+        if (btnPrev) btnPrev.disabled = true;
+        if (btnNext) btnNext.disabled = true;
     }
 }
 
+async function loadFeedbackDetail(id) {
+    const res = await fetch(`/api/feedbacks/${encodeURIComponent(id)}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    return data.item;
+}
+
+// ===== Modal =====
+function openModal() {
+    const overlay = document.getElementById("modalOverlay");
+    if (overlay) overlay.classList.remove("hidden");
+}
+
+function closeModal() {
+    const overlay = document.getElementById("modalOverlay");
+    if (overlay) overlay.classList.add("hidden");
+}
+
+function renderTagPills(tags) {
+    if (!tags || tags.length === 0) return `<span class="text-xs text-slate-500">Aucun tag</span>`;
+    return tags
+        .map(
+            (t) =>
+                `<span class="text-xs px-2 py-1 rounded-lg border border-slate-200 bg-white text-slate-700">${escapeHtml(
+                    t
+                )}</span>`
+        )
+        .join("");
+}
+
+function renderComments(comments) {
+    if (!comments || comments.length === 0) {
+        return `<p class="text-sm text-slate-600">Aucun commentaire.</p>`;
+    }
+    return comments
+        .slice()
+        .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
+        .map((c) => {
+            const date = formatDateFr(c.createdAt);
+            return `
+        <div class="rounded-xl border border-slate-200 bg-slate-50 p-2">
+          <p class="text-xs text-slate-500">${escapeHtml(c.userId)} • ${escapeHtml(date)}</p>
+          <p class="mt-1 text-sm text-slate-800">${escapeHtml(c.message)}</p>
+        </div>
+      `;
+        })
+        .join("");
+}
+
+function renderHistory(history) {
+    if (!history || history.length === 0) {
+        return `<p class="text-sm text-slate-600">Aucun historique.</p>`;
+    }
+    return history
+        .slice()
+        .sort((a, b) => new Date(a.at) - new Date(b.at))
+        .map((h) => {
+            const date = formatDateFr(h.at);
+            const actor = h.role === "admin" ? "Admin" : "Utilisateur";
+            return `
+        <div class="rounded-xl border border-slate-200 bg-white p-2">
+          <p class="text-xs text-slate-500">${escapeHtml(date)} • ${escapeHtml(actor)}</p>
+          <p class="mt-1 text-sm text-slate-800">${escapeHtml(h.action)}</p>
+        </div>
+      `;
+        })
+        .join("");
+}
+
+function fillModal(item) {
+    const typeLabel = TYPE_LABELS_FR[item.type] || item.type;
+    const statusLabel = STATUS_LABELS_FR[item.status] || item.status;
+
+    const up = item.votes?.up?.length || 0;
+    const down = item.votes?.down?.length || 0;
+
+    const metaEl = document.getElementById("modalMeta");
+    const titleEl = document.getElementById("modalTitle");
+    const typeEl = document.getElementById("modalType");
+    const statusEl = document.getElementById("modalStatus");
+    const votesEl = document.getElementById("modalVotes");
+    const descEl = document.getElementById("modalDescription");
+    const tagsEl = document.getElementById("modalTags");
+    const commentsEl = document.getElementById("modalComments");
+    const historyEl = document.getElementById("modalHistory");
+
+    if (metaEl) metaEl.textContent = `Créé le ${formatDateFr(item.createdAt)} • ${item.userId || "—"}`;
+    if (titleEl) titleEl.textContent = item.title || "—";
+    if (typeEl) typeEl.textContent = typeLabel;
+    if (statusEl) statusEl.textContent = statusLabel;
+    if (votesEl) votesEl.textContent = `👍 ${up} • 👎 ${down}`;
+    if (descEl) descEl.textContent = item.description || "—";
+
+    if (tagsEl) tagsEl.innerHTML = renderTagPills(item.tags || []);
+    if (commentsEl) commentsEl.innerHTML = renderComments(item.comments || []);
+    if (historyEl) historyEl.innerHTML = renderHistory(item.history || []);
+}
+
+// ===== Filters =====
 function readFiltersIntoState() {
-    state.type = document.getElementById("type").value;
-    state.status = document.getElementById("status").value;
-    state.q = document.getElementById("q").value.trim();
+    const typeEl = document.getElementById("type");
+    const statusEl = document.getElementById("status");
+    const qEl = document.getElementById("q");
+
+    state.type = typeEl ? typeEl.value : "";
+    state.status = statusEl ? statusEl.value : "";
+    state.q = qEl ? qEl.value.trim() : "";
 }
 
 function applyFilters() {
@@ -179,50 +294,97 @@ function applyFilters() {
 }
 
 function resetFilters() {
-    document.getElementById("type").value = "";
-    document.getElementById("status").value = "";
-    document.getElementById("q").value = "";
+    const typeEl = document.getElementById("type");
+    const statusEl = document.getElementById("status");
+    const qEl = document.getElementById("q");
+
+    if (typeEl) typeEl.value = "";
+    if (statusEl) statusEl.value = "";
+    if (qEl) qEl.value = "";
+
     state.type = "";
     state.status = "";
     state.q = "";
     state.page = 1;
+
     fetchFeedbacks();
 }
 
+// ===== Events =====
 function initEvents() {
-    document.getElementById("btnSearch").addEventListener("click", applyFilters);
-    document.getElementById("btnReset").addEventListener("click", resetFilters);
-
+    const btnSearch = document.getElementById("btnSearch");
+    const btnReset = document.getElementById("btnReset");
     const btnRefresh = document.getElementById("btnRefresh");
+    const btnPrev = document.getElementById("btnPrev");
+    const btnNext = document.getElementById("btnNext");
+
+    if (btnSearch) btnSearch.addEventListener("click", applyFilters);
+    if (btnReset) btnReset.addEventListener("click", resetFilters);
     if (btnRefresh) btnRefresh.addEventListener("click", () => fetchFeedbacks());
 
-    document.getElementById("type").addEventListener("change", applyFilters);
-    document.getElementById("status").addEventListener("change", applyFilters);
+    const typeEl = document.getElementById("type");
+    const statusEl = document.getElementById("status");
+    const qEl = document.getElementById("q");
 
-    document.getElementById("q").addEventListener("keydown", (e) => {
-        if (e.key === "Enter") applyFilters();
-    });
+    if (typeEl) typeEl.addEventListener("change", applyFilters);
+    if (statusEl) statusEl.addEventListener("change", applyFilters);
 
-    document.getElementById("btnPrev").addEventListener("click", () => {
-        if (state.page > 1) {
-            state.page -= 1;
-            fetchFeedbacks();
-        }
-    });
+    if (qEl) {
+        qEl.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") applyFilters();
+        });
+    }
 
-    document.getElementById("btnNext").addEventListener("click", () => {
-        if (state.page < state.pages) {
-            state.page += 1;
-            fetchFeedbacks();
-        }
-    });
+    if (btnPrev) {
+        btnPrev.addEventListener("click", () => {
+            if (state.page > 1) {
+                state.page -= 1;
+                fetchFeedbacks();
+            }
+        });
+    }
 
-    // Placeholder for next step (detail modal)
-    document.getElementById("list").addEventListener("click", (e) => {
-        const btn = e.target.closest('button[data-action="open"]');
-        if (!btn) return;
-        alert("Le détail arrive à l’étape suivante 🙂");
-    });
+    if (btnNext) {
+        btnNext.addEventListener("click", () => {
+            if (state.page < state.pages) {
+                state.page += 1;
+                fetchFeedbacks();
+            }
+        });
+    }
+
+    const listEl = document.getElementById("list");
+    if (listEl) {
+        listEl.addEventListener("click", async (e) => {
+            const btn = e.target.closest('button[data-action="open"]');
+            if (!btn) return;
+
+            try {
+                const id = btn.getAttribute("data-id");
+                openModal();
+
+                const metaEl = document.getElementById("modalMeta");
+                if (metaEl) metaEl.textContent = "Chargement...";
+
+                const item = await loadFeedbackDetail(id);
+                fillModal(item);
+            } catch (err) {
+                console.error(err);
+                const metaEl = document.getElementById("modalMeta");
+                if (metaEl) metaEl.textContent = "Erreur de chargement";
+            }
+        });
+    }
+
+    const btnCloseModal = document.getElementById("btnCloseModal");
+    if (btnCloseModal) btnCloseModal.addEventListener("click", closeModal);
+
+    const overlay = document.getElementById("modalOverlay");
+    if (overlay) {
+        overlay.addEventListener("click", (e) => {
+            if (e.target === overlay) closeModal();
+        });
+    }
 }
 
 initEvents();
