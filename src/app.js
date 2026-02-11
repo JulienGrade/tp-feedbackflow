@@ -2,6 +2,7 @@ const path = require("path");
 const express = require("express");
 const { registerRoutes } = require("./routes");
 const { errorMiddleware } = require("./middlewares/error.middleware");
+const { actorMiddleware } = require("./middlewares/actor.middleware");
 
 function createApp() {
     const app = express();
@@ -13,6 +14,8 @@ function createApp() {
     app.get("/", (req, res) => {
         res.sendFile(path.join(process.cwd(), "views", "index.html"));
     });
+
+    app.use("/api", actorMiddleware);
 
     registerRoutes(app);
 
