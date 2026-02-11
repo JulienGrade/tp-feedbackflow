@@ -31,10 +31,17 @@
                     ⟳ <span class="hidden sm:inline">Rafraîchir</span>
                 </button>
 
-                <div class="hidden sm:flex items-center gap-2 text-xs text-slate-500">
-                    <span class="rounded-full border border-slate-200 bg-slate-50 px-3 py-1">UI FR</span>
-                    <span class="rounded-full border border-slate-200 bg-slate-50 px-3 py-1">API EN</span>
-                    <span id="sortBadge" class="rounded-full border border-slate-200 bg-slate-50 px-3 py-1">Tri : récent</span>
+                <div class="flex items-center gap-3 text-xs text-slate-600">
+                    <span id="roleBadge" class="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 font-semibold">
+                        Mode : Utilisateur
+                    </span>
+
+                    <button
+                            id="btnToggleRole"
+                            class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold shadow-sm hover:bg-slate-50 active:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-300"
+                    >
+                        Passer en Admin
+                    </button>
                 </div>
             </nav>
         </div>
