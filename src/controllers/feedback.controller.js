@@ -100,22 +100,22 @@ async function listFeedbacks(req, res, next) {
             filter.status = status;
         }
 
+        let useTextSearch = false;
+
         if (q) {
-            filter.$or = [
-                { title: { $regex: q, $options: "i" } },
-                { description: { $regex: q, $options: "i" } }
-            ];
+            filter.$text = { $search: q };
+            useTextSearch = true;
         }
+
+        const projection = { title: 1, type: 1, status: 1, createdAt: 1, tags: 1 };
+        if (useTextSearch) projection.score = { $meta: "textScore" };
+
+        const sort = useTextSearch ? { score: { $meta: "textScore" }, createdAt: -1 } : { createdAt: -1 };
 
         const collection = db.collection("feedbacks");
 
         const [items, total] = await Promise.all([
-            collection
-                .find(filter, { projection: { title: 1, type: 1, status: 1, createdAt: 1, tags: 1 } })
-                .sort({ createdAt: -1 })
-                .skip(skip)
-                .limit(limit)
-                .toArray(),
+            collection.find(filter, { projection }).sort(sort).skip(skip).limit(limit).toArray(),
             collection.countDocuments(filter)
         ]);
 
@@ -129,6 +129,7 @@ async function listFeedbacks(req, res, next) {
         next(err);
     }
 }
+
 
 async function getFeedbackById(req, res, next) {
     try {
